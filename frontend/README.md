@@ -37,15 +37,9 @@ curl http://localhost:8000/health
 
 Create `frontend/.env.local`:
 
-```env
-VITE_API_BASE=http://localhost:8000
-```
 
 If you access the UI from another device on LAN, use your machine IP:
 
-```env
-VITE_API_BASE=http://10.11.70.166:8000
-```
 
 ## 3) Run frontend
 
