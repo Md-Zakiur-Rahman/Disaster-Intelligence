@@ -1,6 +1,20 @@
 # 🌍 Disaster Intelligence & Operational Response System
 
-An AI-powered platform for analyzing, predicting, and responding to global disaster events. The backend is a production-ready FastAPI service; the frontend is designed to be built in React .
+An AI-powered platform for analyzing, predicting, and responding to global disaster events. The backend is a FastAPI service, and the included React dashboard in `frontend/` has eight pages: Dashboard, Historical Intelligence, Live Monitoring, AI Operations Center, Analytics, Global Intelligence Map, About, and Settings.
+
+## Live demo
+
+[Open the live demo](https://your-live-demo-url.example) (deployment link placeholder).
+
+## Screenshots
+
+- Dashboard: ![Dashboard screenshot placeholder](screenshots/dashboard.png)
+- Live events map: ![Live events map screenshot placeholder](screenshots/live-events-map.png)
+- Analytics page: ![Analytics page screenshot placeholder](screenshots/analytics.png)
+
+## Model notes
+
+The severity data is heavily imbalanced, with most events labeled Low. Held-out accuracy is therefore misleading; recall on High and Medium severity events is the metric that needs improvement.
 
 ---
 
@@ -83,10 +97,10 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 On **first startup** the server will automatically:
-1. Load all historical CSVs from `../data/`
+1. Load all historical CSVs from the repository-root `data/` directory (or `DATA_DIR`)
 2. Run feature engineering (severity labels, population estimates, etc.)
 3. Train the Random Forest severity classifier
-4. Save ML artefacts to `../models/`
+4. Save ML artefacts to the repository-root `models/` directory (or `MODEL_DIR`)
 5. Fetch live events from NASA EONET and GDACS
 
 Subsequent startups load saved models instead of retraining (much faster).
@@ -95,8 +109,8 @@ Subsequent startups load saved models instead of retraining (much faster).
 
 | Variable    | Default      | Description                                  |
 |-------------|--------------|----------------------------------------------|
-| `DATA_DIR`  | `../data`    | Path to historical CSV directory             |
-| `MODEL_DIR` | `../models`  | Path where ML artefacts are saved/loaded     |
+| `DATA_DIR`  | `<repo>/data`    | Path to historical CSV directory             |
+| `MODEL_DIR` | `<repo>/models`  | Path where ML artefacts are saved/loaded     |
 
 ```bash
 DATA_DIR=/custom/path/data MODEL_DIR=/custom/path/models uvicorn main:app --port 8000
@@ -274,56 +288,59 @@ Both APIs are optional — if unreachable, the system falls back to historical d
 
 ---
 
-## 10. Building the Frontend
+## 10. Running the Frontend
 
-The frontend should communicate with the backend at `http://localhost:8000` (configurable via `VITE_API_URL` / `VITE_API_BASE` env var).
+The React dashboard is included in `frontend/` and communicates with the backend at `http://localhost:8000` by default. Set `VITE_API_BASE` to configure the API URL.
 
-Running the frontend (PowerShell)
+Running the frontend (PowerShell):
 
- - Start the backend first (see section 4). The frontend expects the API to be available before loading.
+ - Start the backend first (see section 4).
 
- - From PowerShell set the Vite API base and start the dev server:
+ - From the repository root, copy the example environment file and start Vite:
 
 ```powershell
-PS D:\disaster> cd disaster_intelligence
-PS D:\disaster\disaster_intelligence> cd frontend
-PS D:\disaster\disaster_intelligence\frontend> Set-Content .env.local "VITE_API_BASE=http://10.11.70.166:8000"
-PS D:\disaster\disaster_intelligence\frontend> Get-Content .env.local
-VITE_API_BASE=http://10.11.70.166:8000
-PS D:\disaster\disaster_intelligence\frontend> npm run dev
+cd frontend
+Copy-Item .env.example .env.local
+npm install
+npm run dev
 ```
 
- - If you prefer `localhost` during local development, set `VITE_API_BASE=http://localhost:8000` instead.
+The example sets `VITE_API_BASE=http://localhost:8000`. Adjust the value in `.env.local` if the backend runs elsewhere.
 
-Verify backend before starting frontend
-
- - Ensure the backend is running (from `backend/`) and then run a quick health check:
+Verify the backend is running (from `backend/`) with:
 
 ```powershell
 curl http://localhost:8000/health
 ```
 
- - The backend log prints model training metrics on first-run. Look for a log line like:
-
-```
-Model trained. Accuracy: 0.XXXX | CV: 0.XXXX ± 0.XXXX
-```
-
-This shows the in-run accuracy and cross-validation summary. See `HOW_IT_WORKS.md` for details on how accuracy is computed and where the artefacts are saved.
-
 ---
 
-## 11. Production Deployment Notes
+## 11. Production Notes
 
 - Replace `allow_origins=["*"]` in `main.py` CORS config with your actual frontend domain
 - Use `gunicorn` with `uvicorn` workers for multi-process production: `gunicorn main:app -w 4 -k uvicorn.workers.UvicornWorker`
-- Set `DATA_DIR` and `MODEL_DIR` env vars to absolute paths
+- `DATA_DIR` and `MODEL_DIR` can override the repository-root `data/` and `models/` defaults
 - Consider a cron job or APScheduler to call `POST /pipeline/live` every 30 minutes
 - The ML model retrains on full pipeline restart — not on every live refresh
 
----
+## 12. Deploy
 
-## 12. Troubleshooting
+### Backend on Render
+
+- Root directory: `backend`
+- Build command: `pip install -r requirements.txt`
+- Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+
+The backend resolves its default `data/` and `models/` directories relative to the repository, independent of the process working directory. Set `DATA_DIR` to where the CSV files are available in the Render service, and set `MODEL_DIR` to writable storage if model artifacts need to persist. Render's local filesystem is ephemeral unless a persistent disk is configured. Ensure the deployment has access to the historical CSV files; the pipeline cannot initialize without them. Live feed network failures are handled gracefully.
+
+### Frontend on Vercel
+
+- Root directory: `frontend`
+- Environment variable: `VITE_API_BASE` set to the deployed Render service URL (for example, `https://your-render-service.example`)
+
+`frontend/vercel.json` rewrites routes to `/` so React Router can serve direct navigation and page refreshes.
+
+## 13. Troubleshooting
 
 | Issue | Fix |
 |-------|-----|
