@@ -59,8 +59,9 @@ logging.basicConfig(
 
 # ── Globals ───────────────────────────────────────────────────────────────────
 
-DATA_DIR  = Path(os.environ.get("DATA_DIR",  "../data"))
-MODEL_DIR = Path(os.environ.get("MODEL_DIR", "../models"))
+REPO_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("DATA_DIR", REPO_DIR / "data")).expanduser().resolve()
+MODEL_DIR = Path(os.environ.get("MODEL_DIR", REPO_DIR / "models")).expanduser().resolve()
 
 _pipeline: Optional[DisasterPipeline] = None
 _pipeline_ready = False
