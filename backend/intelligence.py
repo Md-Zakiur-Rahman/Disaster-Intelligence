@@ -270,12 +270,13 @@ def generate_full_intelligence_report(row: pd.Series) -> dict:
 
 # ── Batch enrichment ──────────────────────────────────────────────────────────
 
-def enrich_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+def enrich_dataframe(df: pd.DataFrame, *, copy: bool = True) -> pd.DataFrame:
     """
     Add resources, response_plan, executive_summary columns to a DataFrame.
     Lazy: only computes if not already present.
     """
-    df = df.copy()
+    if copy:
+        df = df.copy()
     df["resources"]        = df.apply(recommend_resources, axis=1)
     df["response_plan"]    = df.apply(generate_response_plan, axis=1)
     df["executive_summary"]= df.apply(generate_executive_summary, axis=1)

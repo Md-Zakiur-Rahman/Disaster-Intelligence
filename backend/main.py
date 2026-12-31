@@ -33,6 +33,8 @@ GET  /analytics/humanitarian    — Humanitarian impact by category
 
 import logging
 import math
+import asyncio
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
@@ -65,6 +67,23 @@ MODEL_DIR = Path(os.environ.get("MODEL_DIR", REPO_DIR / "models")).expanduser().
 
 _pipeline: Optional[DisasterPipeline] = None
 _pipeline_ready = False
+_historical_summary_cache: Optional[dict] = None
+_historical_analytics_cache: Optional[dict] = None
+_historical_cache_lock = threading.Lock()
+
+
+def _clear_historical_caches() -> None:
+    global _historical_summary_cache, _historical_analytics_cache
+    with _historical_cache_lock:
+        _historical_summary_cache = None
+        _historical_analytics_cache = None
+
+
+async def _refresh_live_in_background(pipeline: DisasterPipeline) -> None:
+    try:
+        await asyncio.to_thread(pipeline.run_live_only)
+    except Exception:
+        logger.exception("Background live-feed refresh failed.")
 
 
 def get_pipeline() -> DisasterPipeline:
@@ -81,14 +100,23 @@ async def lifespan(app: FastAPI):
     global _pipeline, _pipeline_ready
     logger.info("Starting Disaster Intelligence API …")
     _pipeline = DisasterPipeline(data_dir=DATA_DIR, model_dir=MODEL_DIR)
+    live_task = None
     try:
-        _pipeline.run()
+        _pipeline.build_historical()
+        _pipeline.load_or_train_model()
+        _pipeline.live_df = pd.DataFrame()
+        _clear_historical_caches()
         _pipeline_ready = True
-        logger.info("Pipeline initialized successfully on startup.")
+        live_task = asyncio.create_task(_refresh_live_in_background(_pipeline))
+        logger.info("Historical pipeline initialized; live feeds are refreshing in the background.")
     except Exception as exc:
         logger.error("Startup pipeline failed: %s — API will still start.", exc)
         _pipeline_ready = False
-    yield
+    try:
+        yield
+    finally:
+        if live_task is not None and not live_task.done():
+            live_task.cancel()
     logger.info("Shutting down.")
 
 
@@ -151,16 +179,16 @@ def _df_to_records(df: pd.DataFrame) -> list:
     return clean.to_dict(orient="records")
 
 
-def _paginate(records: list, page: int, page_size: int) -> dict:
-    total = len(records)
+def _paginate_frame(df: pd.DataFrame, page: int, page_size: int) -> dict:
+    total = len(df)
     start = (page - 1) * page_size
-    end   = start + page_size
+    end = start + page_size
     return {
-        "total":     total,
-        "page":      page,
+        "total": total,
+        "page": page,
         "page_size": page_size,
-        "pages":     math.ceil(total / page_size) if page_size else 1,
-        "data":      records[start:end],
+        "pages": math.ceil(total / page_size) if page_size else 1,
+        "data": _df_to_records(df.iloc[start:end]),
     }
 
 
@@ -176,6 +204,11 @@ def health():
     }
 
 
+@app.get("/", tags=["System"])
+def root():
+    return {"message": "Disaster Intelligence API. See /docs for API documentation."}
+
+
 # ── Pipeline Control ──────────────────────────────────────────────────────────
 
 @app.post("/pipeline/run", tags=["Pipeline"])
@@ -184,6 +217,7 @@ def run_full_pipeline():
     global _pipeline_ready
     p = get_pipeline()
     try:
+        _clear_historical_caches()
         p.run()
         _pipeline_ready = True
         return {"status": "ok", "message": "Full pipeline executed successfully."}
@@ -224,31 +258,43 @@ def get_historical(
         countries=countries,
         year_range=(year_min, year_max) if year_min and year_max else None,
         search_query=search,
+        copy=False,
+        reset_index=False,
     )
-    return _paginate(_df_to_records(df), page, page_size)
+    return _paginate_frame(df, page, page_size)
 
 
 @app.get("/historical/summary", tags=["Historical"])
 def historical_summary():
+    global _historical_summary_cache
     p = get_pipeline()
-    return analytics_mod.compute_summary_metrics(p.historical_df)
+    if _historical_summary_cache is None:
+        with _historical_cache_lock:
+            if _historical_summary_cache is None:
+                _historical_summary_cache = analytics_mod.compute_summary_metrics(p.historical_df)
+    return _historical_summary_cache
 
 
 @app.get("/historical/analytics", tags=["Historical"])
 def historical_analytics():
     """Return all chart-ready analytics payloads in one call."""
+    global _historical_analytics_cache
     p = get_pipeline()
-    df = p.historical_df
-    return {
-        "category_distribution": _df_to_records(analytics_mod.category_distribution(df)),
-        "severity_distribution": _df_to_records(analytics_mod.severity_distribution(df)),
-        "priority_distribution": _df_to_records(analytics_mod.priority_distribution(df)),
-        "events_by_year":        _df_to_records(analytics_mod.events_by_year(df)),
-        "events_by_month":       _df_to_records(analytics_mod.events_by_month(df)),
-        "category_by_year":      _df_to_records(analytics_mod.category_by_year(df)),
-        "top_countries":         _df_to_records(analytics_mod.top_countries_by_events(df)),
-        "humanitarian_impact":   _df_to_records(analytics_mod.humanitarian_impact_summary(df)),
-    }
+    if _historical_analytics_cache is None:
+        with _historical_cache_lock:
+            if _historical_analytics_cache is None:
+                df = p.historical_df
+                _historical_analytics_cache = {
+                    "category_distribution": _df_to_records(analytics_mod.category_distribution(df)),
+                    "severity_distribution": _df_to_records(analytics_mod.severity_distribution(df)),
+                    "priority_distribution": _df_to_records(analytics_mod.priority_distribution(df)),
+                    "events_by_year":        _df_to_records(analytics_mod.events_by_year(df)),
+                    "events_by_month":       _df_to_records(analytics_mod.events_by_month(df)),
+                    "category_by_year":      _df_to_records(analytics_mod.category_by_year(df)),
+                    "top_countries":         _df_to_records(analytics_mod.top_countries_by_events(df)),
+                    "humanitarian_impact":   _df_to_records(analytics_mod.humanitarian_impact_summary(df)),
+                }
+    return _historical_analytics_cache
 
 
 # ── Live Events ───────────────────────────────────────────────────────────────

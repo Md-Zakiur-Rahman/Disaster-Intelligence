@@ -19,6 +19,7 @@ The pipeline exposes:
 """
 
 import logging
+import gc
 from pathlib import Path
 from typing import Optional
 
@@ -30,11 +31,28 @@ import feature_engineering as fe
 import intelligence
 import live_feeds
 import ml_model
+from schema import UNIFIED_FIELDS
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+)
+
+HISTORICAL_COLUMNS = UNIFIED_FIELDS + [
+    "emergency_level",
+    "unified_severity_value",
+    "normalized_severity",
+]
+CATEGORICAL_COLUMNS = (
+    "category",
+    "country",
+    "severity",
+    "priority_level",
+    "source_api",
+    "data_source",
+    "severity_colour",
+    "emergency_level",
 )
 
 
@@ -75,17 +93,29 @@ class DisasterPipeline:
         """
         logger.info("=== Building historical pipeline ===")
 
+        self.historical_df = None
+        gc.collect()
+
         raw = data_loader.load_historical_data(data_dir=self.data_dir)
         if raw.empty:
             logger.error("No historical data loaded — pipeline cannot continue.")
             raise RuntimeError("Historical data directory is empty or files are missing.")
 
         enriched, self._min_severity, self._max_severity = fe.apply_historical_features(raw)
-        enriched = intelligence.enrich_dataframe(enriched)
+        del raw
+        keep_columns = [column for column in HISTORICAL_COLUMNS if column in enriched.columns]
+        drop_columns = [column for column in enriched.columns if column not in keep_columns]
+        enriched.drop(columns=drop_columns, inplace=True)
+        enriched = intelligence.enrich_dataframe(enriched, copy=False)
+        for column in CATEGORICAL_COLUMNS:
+            if column in enriched.columns:
+                enriched[column] = enriched[column].astype("category")
 
         self.historical_df = enriched
         logger.info("Historical pipeline complete. %d rows.", len(enriched))
-        return enriched
+        del enriched
+        gc.collect()
+        return self.historical_df
 
     # ── ML Training ───────────────────────────────────────────────────────────
 

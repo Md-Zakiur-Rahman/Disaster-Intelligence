@@ -58,7 +58,7 @@ def get_dashboard_summary(df: pd.DataFrame) -> dict:
 def category_distribution(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame(columns=["category", "count"])
-    result = df["category"].value_counts().reset_index()
+    result = df["category"].astype("object").value_counts().reset_index()
     result.columns = ["category", "count"]
     return result
 
@@ -125,7 +125,7 @@ def category_by_year(df: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(columns=["year", "category", "count"])
     result = (
         df[df["year"] > 0]
-        .groupby(["year", "category"])
+        .groupby(["year", "category"], observed=True)
         .size()
         .reset_index(name="count")
         .sort_values(["year", "category"])
@@ -138,7 +138,7 @@ def top_countries(df: pd.DataFrame, n: int = 15) -> pd.DataFrame:
         return pd.DataFrame(columns=["country", "event_count"])
     result = (
         df[df["country"] != "Unknown"]
-        .groupby("country")
+        .groupby("country", observed=True)
         .agg(
             event_count      =("category", "count"),
             total_casualties =("estimated_casualties", "sum"),
@@ -155,7 +155,7 @@ def humanitarian_impact(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame()
     result = (
-        df.groupby("category")
+        df.groupby("category", observed=True)
         .agg(
             total_population =("estimated_population", "sum"),
             total_casualties =("estimated_casualties", "sum"),
@@ -216,11 +216,14 @@ def filter_events(
     countries=None,
     year_range=None,
     search_query=None,
+    *,
+    copy: bool = True,
+    reset_index: bool = True,
 ) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame()
 
-    out = df.copy()
+    out = df.copy() if copy else df
 
     if categories:
         out = out[out["category"].isin(categories)]
@@ -247,4 +250,4 @@ def filter_events(
             c = out.get("country", pd.Series("", index=out.index)).astype(str).str.lower()
             out = out[t.str.contains(q, na=False) | d.str.contains(q, na=False) | c.str.contains(q, na=False)]
 
-    return out.reset_index(drop=True)
+    return out.reset_index(drop=True) if reset_index else out
